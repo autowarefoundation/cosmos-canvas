@@ -282,7 +282,9 @@ Measured on an H100 node, CARLA and the model on separate GPUs: Town10HD_Opt, on
 | CARLA's camera | 2.54 | 2.60 | 3.82 |
 | OmniDreams | | 4.45 | 5.57 |
 | Sim-Auto at 480p, FlashDreams engine (camera) | | 4.49 | 5.55 |
-| Sim-Auto at 480p, cosmos-framework (camera and LiDAR) | | 12.6 | 14.5 |
+| Sim-Auto at 480p, cosmos-framework (camera and LiDAR) | | 12.6 | 14.5 * |
+
+\* The scenario stopped this run after 7.1 simulated seconds, when the ego slowed below its minimum speed (0.83 m/s); the time is over those 7.1 seconds. Every other run completed the drive.
 
 - Without a world model the time is mostly the driver interface. Per simulated second with the constant-speed policy: ticking CARLA 0.57 s, the policy's step 0.64 s (a 64 ms round trip at 10 Hz, for a policy that answers at once), sending it the camera frames 0.83 s, the rest 0.5 s.
 - A world model adds its chunks to the tick: about 1.9 s per simulated second with OmniDreams or the FlashDreams engine, about 10 s with cosmos-framework and the LiDAR.
