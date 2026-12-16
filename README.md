@@ -222,7 +222,7 @@ The cameras are the model's: the Hyperion 8 cameras, each through its own F-thet
 - its size, the generated frames' (832x480 at `480`);
 - its `fov`, the one the camera is named for (120, 70 or 30).
 
-Any other camera is refused (`ValueError`, before anything is generated for it), as is a second CARLA camera for one Hyperion camera, and a `camera_map` naming a camera not in `cameras`. Its mount on the ego is free.
+A camera on the ego whose size or fov is none of the configured cameras' is left out: another program's camera that carla_canvas does not render here, such as Autoware's traffic-light camera beside the camera it does. Asked to render such a camera, the renderer refuses it (`ValueError`, before anything is generated for it), as it does a second CARLA camera for one Hyperion camera and a `camera_map` naming a camera not in `cameras`. Its mount on the ego is free.
 
 `python -m cosmos_canvas.sim_auto.camera <camera> [--resolution 480]` prints the camera as an [autoware_carla_scenario](https://github.com/autowarefoundation/autoware_carla_scenario) `driver.cameras` entry, with its F-theta `lens` (principal point, both polynomials and which one defines the lens, maximum angle and `linear_cde`, in the generated frames' pixels):
 

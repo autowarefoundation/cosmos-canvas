@@ -80,3 +80,9 @@ def test_tracking_the_ego_skips_another_programs_camera() -> None:
     renderer._track(rollout, scene, 0.0)
     assert rollout.camera_keys == {12: "camera_front_wide_120fov"}
     assert rollout.foreign == {11}
+    # asked to render it anyway: refused, naming the cameras it could be
+    renderer._advance = lambda scene, sensor_id: rollout
+    view = SimpleNamespace(scene=scene, sensor_id=11, camera=SimpleNamespace(width=1920, height=1080, fov=90.0),
+                           attributes=scene.actors[11].attributes)
+    with pytest.raises(ValueError, match="none of the generated cameras: camera_front_wide_120fov"):
+        renderer.render_camera(view)
