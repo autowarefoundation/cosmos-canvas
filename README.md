@@ -273,6 +273,42 @@ Each rollout gets a directory `<record_dir>/rollout_<n>/` with:
 - Every configured camera needs a CARLA camera on the ego, mapped by `camera_map` (role name to camera key) or by its fov, then its yaw (so a front tele and the front wide camera tell apart), and only the generated cameras are cameras (see [Cameras](#cameras)). The ego needs one ray-cast LiDAR; without one, a virtual LiDAR 1.94 m above the ego is used. Further LiDARs get no returns.
 - Generated LiDAR is the Pandar128's: +15° to −25°, 5 to 100 m.
 
+## Closed-loop speed and GPU memory
+
+Measured on an H100 node, CARLA and the model on separate GPUs: Town10HD_Opt, one drive through a signalised junction with background traffic. Wall-clock seconds per simulated second, through autoware_carla_scenario's driver interface (`ego.entity=carla_driver`, CARLA 0.10), which steps the policy in lockstep with the world:
+
+| sensors | constant-speed policy | route follower | camera-only end-to-end policy (TensorRT) |
+|---|---|---|---|
+| CARLA's camera | 2.54 | 2.60 | 3.82 |
+| OmniDreams | | 4.45 | 5.57 |
+| Sim-Auto at 480p, FlashDreams engine (camera) | | 4.49 | 5.55 |
+| Sim-Auto at 480p, cosmos-framework (camera and LiDAR) | | 12.6 | 14.5 |
+
+- Without a world model the time is mostly the driver interface. Per simulated second with the constant-speed policy: ticking CARLA 0.57 s, the policy's step 0.64 s (a 64 ms round trip at 10 Hz, for a policy that answers at once), sending it the camera frames 0.83 s, the rest 0.5 s.
+- A world model adds its chunks to the tick: about 1.9 s per simulated second with OmniDreams or the FlashDreams engine, about 10 s with cosmos-framework and the LiDAR.
+
+Autoware does not hold the world: it runs on the simulated clock beside it. Autoware on CARLA 1.0 through [autoware_carla_interface_v2](https://github.com/autowarefoundation/autoware_carla_interface_v2), with its sensor kit (a LiDAR and a 1920 x 1080 traffic-light camera) and no world model:
+
+| planning | wall-clock s per simulated s |
+|---|---|
+| rule-based | 1.25 to 1.28 |
+| the end-to-end policy above as the trajectory generator, with its own 1024 x 512 front camera | 1.46 |
+
+- Autoware kept its rates in simulated time (planning and localization 10 Hz, control every tick). The time is CARLA's tick with these sensors, 50 to 75 ms; the policy's camera is 15 to 25 ms of it.
+- The policy was given a rolling start, as in the driver-interface runs. The two tables differ in the CARLA version and the sensors.
+
+GPU memory at its peak (nvidia-smi; it includes the CUDA contexts and the cached allocations, so it is what a GPU must have free):
+
+| process | GiB |
+|---|---|
+| CARLA with one camera | 9 |
+| OmniDreams | 33.6 |
+| Sim-Auto at 480p, FlashDreams engine | 32.2 |
+| Sim-Auto at 480p, cosmos-framework with the LiDAR | 52.3 |
+| the end-to-end policy (TensorRT) | 1.4 |
+
+With CARLA, the model and the policy (in PyTorch, 2.0 GiB) on one 80 GB GPU, the peak was about 44 GiB with OmniDreams or the FlashDreams engine and 63 GiB with cosmos-framework and the LiDAR.
+
 ## License
 
 Apache-2.0. The model and the cookbook's renderers are NVIDIA's, under their own licenses.
