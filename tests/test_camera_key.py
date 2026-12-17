@@ -45,3 +45,44 @@ def test_a_camera_without_a_known_fov_goes_by_its_yaw() -> None:
     rollout = _rollout()
     camera = _forward_camera(rollout, 1, "")
     assert renderer._camera_key(camera, rollout, 1) == "camera_front_wide_120fov"
+
+
+def test_a_camera_that_is_no_generated_camera_is_left_out() -> None:
+    renderer = Cosmos3Renderer({"cameras": ["camera_front_wide_120fov"]})
+    rollout = _rollout()
+    # e.g. Autoware's traffic-light camera, which carla_canvas does not render here
+    traffic_light = _forward_camera(rollout, 1, "90.0")
+    traffic_light.attributes.update(role_name="front", image_size_x="1920", image_size_y="1080")
+    assert renderer._camera_key(traffic_light, rollout, 1) is None
+    wide = _forward_camera(rollout, 2, "120.0")
+    wide.attributes.update(image_size_x="832", image_size_y="480")
+    assert renderer._camera_key(wide, rollout, 2) == "camera_front_wide_120fov"
+
+
+def test_tracking_the_ego_skips_another_programs_camera() -> None:
+    """Two cameras on the ego, the first not a generated camera: the second still gets
+    the only generated camera, and asking for the first is a configuration error."""
+    from carla_canvas.geometry import Transform
+    from carla_canvas.scene import ActorInfo, ActorState, Scene
+
+    from cosmos_canvas.sim_auto.renderer import _Rollout
+
+    renderer = Cosmos3Renderer({"cameras": ["camera_front_wide_120fov"]})
+    scene = Scene()
+    scene.actors[10] = ActorInfo(10, "vehicle.lincoln.mkz")
+    scene.actors[11] = ActorInfo(11, "sensor.camera.rgb", 10, {
+        "role_name": "front", "image_size_x": "1920", "image_size_y": "1080", "fov": "90"})
+    scene.actors[12] = ActorInfo(12, "sensor.camera.rgb", 10, {
+        "role_name": "camera0", "image_size_x": "832", "image_size_y": "480", "fov": "120"})
+    for actor_id in (10, 11, 12):
+        scene.states[actor_id] = ActorState(Transform((0.0, 0.0, 1.5 if actor_id != 10 else 0.0)))
+    rollout = _Rollout(t0=0.0, last_time=0.0, ego_id=10)
+    renderer._track(rollout, scene, 0.0)
+    assert rollout.camera_keys == {12: "camera_front_wide_120fov"}
+    assert rollout.foreign == {11}
+    # asked to render it anyway: refused, naming the cameras it could be
+    renderer._advance = lambda scene, sensor_id: rollout
+    view = SimpleNamespace(scene=scene, sensor_id=11, camera=SimpleNamespace(width=1920, height=1080, fov=90.0),
+                           attributes=scene.actors[11].attributes)
+    with pytest.raises(ValueError, match="none of the generated cameras: camera_front_wide_120fov"):
+        renderer.render_camera(view)

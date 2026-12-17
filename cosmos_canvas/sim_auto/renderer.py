@@ -130,6 +130,7 @@ class _Rollout:
     ego: Track = field(default_factory=lambda: Track(maxlen=4))
     actors: dict[int, tuple[Track, np.ndarray, str]] = field(default_factory=dict)  # box track, lwh, type
     camera_keys: dict[int, str] = field(default_factory=dict)  # CARLA camera id -> Hyperion key
+    foreign: set[int] = field(default_factory=set)  # ego cameras that are no generated camera (not ours)
     lidar_id: int | None = None
     wsm: dict[str, WsmCamera] = field(default_factory=dict)
     frames: dict[int, list[np.ndarray]] = field(default_factory=dict)  # stream frame -> per configured camera
@@ -218,6 +219,15 @@ class Cosmos3Renderer(Renderer):
             rollout = self._advance(view.scene, view.sensor_id)
             key = rollout.camera_keys.get(view.sensor_id)
             cam = view.camera
+            if key is None:
+                role = view.attributes.get("role_name", "") if view.attributes else ""
+                cameras = ", ".join(f"{k} ({self.lenses[k].width}x{self.lenses[k].height}, fov {self.lenses[k].fov:g})"
+                                    for k in self.cameras)
+                raise ValueError(
+                    f"CARLA camera {role or view.sensor_id} is {cam.width}x{cam.height} with fov {cam.fov:g}, "
+                    f"which is none of the generated cameras: {cameras}. cosmos3 draws only those F-theta "
+                    f"(fisheye) images; `python -m cosmos_canvas.sim_auto.camera <camera>` prints one's "
+                    f"driver.cameras entry")
             if view.sensor_id not in rollout.checked:
                 # Before anything is generated for it: a camera that is not its
                 # Hyperion camera's image is a configuration error, not a frame.
@@ -332,8 +342,13 @@ class Cosmos3Renderer(Renderer):
             if info.type_id == "sensor.camera.rgb" or info.type_id.startswith("sensor.lidar.ray_cast"):
                 rollout.sensors.setdefault(actor_id, Track(maxlen=4)).add(
                     t, scene.transform(actor_id).matrix(frame), ego_velocity)  # rigid on the ego
-            if info.type_id == "sensor.camera.rgb" and actor_id not in rollout.camera_keys:
-                rollout.camera_keys[actor_id] = self._camera_key(info, rollout, actor_id)
+            if (info.type_id == "sensor.camera.rgb" and actor_id not in rollout.camera_keys
+                    and actor_id not in rollout.foreign):
+                key = self._camera_key(info, rollout, actor_id)
+                if key is None:
+                    rollout.foreign.add(actor_id)
+                else:
+                    rollout.camera_keys[actor_id] = key
             if info.type_id == "sensor.lidar.ray_cast" and rollout.lidar_id is None:
                 rollout.lidar_id = actor_id
         present = set()
@@ -375,10 +390,33 @@ class Cosmos3Renderer(Renderer):
             "cameras": {key: pose(scene.transform(actor_id)) for actor_id, key in rollout.camera_keys.items()
                         if actor_id in scene.states}})  # a destroyed camera keeps its key, not its pose
 
-    def _camera_key(self, info, rollout: _Rollout, actor_id: int) -> str:
+    def _could_be(self, info, key: str) -> bool:
+        """Whether the camera's attributes allow it to be ``key``: the size and fov it states,
+        if it states them, are that camera's (GeneratedLens.check_camera's test)."""
+        lens, a = self.lenses[key], info.attributes
+        try:
+            if a.get("image_size_x") and a.get("image_size_y") and (
+                    int(float(a["image_size_x"])), int(float(a["image_size_y"]))) != (lens.width, lens.height):
+                return False
+        except ValueError:
+            pass
+        try:
+            if a.get("fov") and abs(float(a["fov"]) - lens.fov) > 1e-3:
+                return False
+        except ValueError:
+            pass
+        return True
+
+    def _camera_key(self, info, rollout: _Rollout, actor_id: int) -> str | None:
+        """The Hyperion camera this CARLA camera on the ego stands for, or None for one whose
+        size or fov is none of the configured cameras': another program's camera, such as
+        Autoware's traffic-light camera, which carla_canvas does not render here (asked to
+        render it, render_camera refuses it)."""
         role = info.attributes.get("role_name", "")
         if role in self.camera_map:
             return str(self.camera_map[role])
+        if not any(self._could_be(info, k) for k in self.cameras):
+            return None
         sensor = rollout.sensors[actor_id].at(rollout.last_time)
         ego = rollout.ego.at(rollout.last_time)
         mount = np.linalg.inv(ego) @ sensor
