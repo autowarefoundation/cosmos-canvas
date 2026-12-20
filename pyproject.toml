@@ -14,10 +14,14 @@ map = ["roadgen>=0.46"]
 # The OmniDreams backend: FlashDreams (the model and its ludus raster) comes from the
 # environment it runs in; Pillow reads the first image.
 omnidreams = ["pillow"]
-# The Sim-Auto backend has no extra: cosmos_framework (the model) and cosmos_auto (the cookbook's
-# control renderers) are installed from a cosmos-framework checkout.
-# The tests: pyarrow writes and reads the ClipGT layers of the ludus raster's map.
-test = ["pytest", "pillow", "pyyaml", "pyarrow"]
+# The Sim-Auto backend's model has no extra: cosmos_framework (the model) and cosmos_auto (the
+# cookbook's control renderers) are installed from a cosmos-framework checkout.
+# Sim-Auto's traffic_light_states from a ROS 2 topic: read over DDS, no ROS installation
+# (the cyclonedds that carla-canvas[ros] also installs).
+ros = ["cyclonedds>=0.10"]
+# The tests: pyarrow writes and reads the ClipGT layers of the ludus raster's map;
+# cyclonedds carries a traffic-light message within the test process.
+test = ["pytest", "pillow", "pyyaml", "pyarrow", "cyclonedds>=0.10"]
 
 [build-system]
 requires = ["setuptools>=68"]

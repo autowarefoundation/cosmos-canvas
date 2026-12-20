@@ -128,6 +128,7 @@ The model generates the Hyperion 8 cameras and the Pandar128 LiDAR together, one
 | `renderer.py` | The carla_canvas renderer. It tracks the ego's sensors and the actors, and extrapolates their poses for the rest of a chunk (`trajectory.py`, from lidarverse_canvas). It generates a chunk when a tick needs one. |
 | `flashdreams_stream.py` | The same chunks with [FlashDreams](https://github.com/NVIDIA/flashdreams) (`engine: flashdreams`), cameras only: its `ChunkRollout` reads each chunk's controls from a provider, which here hands it the drawn WSM frames resized and center-cropped to the generated size as the framework engine does, and its streaming TAEHV decoder decodes them. See [FlashDreams engine](#flashdreams-engine). |
 | `record.py` | `record_dir`: writes each rollout's controls, generated frames, poses and lenses, and lays them out as a video. See [Recording a rollout](#recording-a-rollout). |
+| `lanelet2_lights.py`, `light_states.py` | `lanelet2_map` and `traffic_light_states`: the traffic lights' heads from a lanelet2 map, coloured by Autoware's traffic-light states. See [Traffic lights](#traffic-lights). |
 | `sensors.py` | Turns the outputs into measurements. A CARLA camera gets its Hyperion camera's generated F-theta (fisheye) image as it is. A LiDAR ray reads the range-map cell it points at. |
 
 Checked against the framework's batch inference on the same controls:
@@ -266,9 +267,26 @@ Each rollout gets a directory `<record_dir>/rollout_<n>/` with:
 - The `carla_<camera>_<frame>.jpg` it writes land pixel for pixel on the generated frames and the WSM: `--panels carla,carla_overlay,generated` shows them side by side.
 - It runs with a Python that has the CARLA client (`carla` or `typesafe_carla`), numpy and Pillow.
 
+### Traffic lights
+
+CARLA's OpenDRIVE places a traffic light as a signal at the foot of its pole, so roadgen's boxes stand on the ground, and carla_canvas sends no light states: by default the lights are drawn there, "unknown". With a lanelet2 map of the town (as Autoware's CARLA maps, drawn in OpenDRIVE's frame), they are drawn where they hang and in their states:
+
+```yaml
+  options:
+    lanelet2_map: /path/to/Town10HD_Opt/lanelet2_map.osm
+    traffic_light_states: /perception/traffic_light_recognition/external/traffic_signals
+```
+
+- `lanelet2_map` draws the light heads from the map's `traffic_light` ways (a head's bottom edge and its `height`), 0.3 m deep and facing the lanes they control, in place of the OpenDRIVE's signals.
+- `traffic_light_states` colours each head with the state of the regulatory elements that refer to it, read from an `autoware_perception_msgs/TrafficLightGroupArray` topic, as [autoware_carla_interface_v2](https://github.com/autowarefoundation/autoware_carla_interface_v2) publishes CARLA's states to Autoware. WSM v4 paints a head's front face red, yellow or green; a head that no message names stays "unknown". Where two elements refer to one head and disagree, the more restrictive state wins.
+  - The topic is read over DDS with the `cyclonedds` package (`pip install 'cosmos-canvas[ros]'`; `carla-canvas[ros]` installs it too), with no ROS installation: Autoware on `rmw_cyclonedds_cpp` in the same `ROS_DOMAIN_ID`, and `CYCLONEDDS_URI` set as for Autoware. The message layout is the one of autoware_msgs 1.8.0 or later.
+  - For offline replays, a schedule sets every head instead: `traffic_light_states: {schedule: [[0, red_solid], [3, green_solid]], repeat_after: 6}` (seconds of the rollout, NVIDIA's LightNet state names).
+
+The model shows the colour only on heads that are large enough in the image. With the 120° front camera at 832 x 480 on Town10HD_Opt, heads 25 px tall or more took the asked colour in about half to three quarters of the frames (red most often); heads of about 10 px, at the far side of a junction, almost never did.
+
 ### Limits
 
-- Traffic-light states are not sent by carla_canvas, so the lights are drawn "unknown" in the controls.
+- Without `traffic_light_states`, the lights are "unknown" in the controls (carla_canvas sends no traffic-light states). With it, circles and arrows take their colour; a flashing light is drawn lit.
 - The rollout's length is set up front (`horizon_seconds`). Past it, the sensors are dark. This does not apply to the FlashDreams engine.
 - Every configured camera needs a CARLA camera on the ego, mapped by `camera_map` (role name to camera key) or by its fov, then its yaw (so a front tele and the front wide camera tell apart), and only the generated cameras are cameras (see [Cameras](#cameras)). The ego needs one ray-cast LiDAR; without one, a virtual LiDAR 1.94 m above the ego is used. Further LiDARs get no returns.
 - Generated LiDAR is the Pandar128's: +15° to −25°, 5 to 100 m.
