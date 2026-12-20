@@ -32,6 +32,7 @@ log = logging.getLogger("cosmos_canvas.sim_auto")
 _COLOURS = {1: "red", 2: "yellow", 3: "green"}
 _ARROWS = {2: "left_arrow", 3: "right_arrow", 4: "up_arrow"}
 _CIRCLE, _SOLID_OFF = 1, 1
+_LIT = {2, 3}  # SOLID_ON, FLASHING
 #: the more restrictive state wins where two groups share a head
 _RANK = {"red": 3, "yellow": 2, "green": 1}
 
@@ -43,11 +44,12 @@ LEGACY_STATE_MAP = {"unknown": "unknown", **{f"{c}_solid": c for c in _COLOURS.v
 def group_state(elements: Iterable) -> str:
     """One group's WSM state from its elements (``color``, ``shape``, ``status``).
 
-    A lit circle gives ``<colour>_solid``; otherwise the first lit arrow gives
-    ``<colour>_<direction>_arrow``. Lights all off: ``stateless``. Nothing known: ``unknown``.
+    A lit circle (on or flashing) gives ``<colour>_solid``; otherwise the first lit arrow gives
+    ``<colour>_<direction>_arrow``. Lights all off: ``stateless``. Nothing known, or no lit light
+    whose status is known: ``unknown``.
     """
     elements = list(elements)
-    lit = [e for e in elements if int(e.status) != _SOLID_OFF and int(e.color) in _COLOURS]
+    lit = [e for e in elements if int(e.status) in _LIT and int(e.color) in _COLOURS]
     for e in lit:
         if int(e.shape) == _CIRCLE:
             return f"{_COLOURS[int(e.color)]}_solid"

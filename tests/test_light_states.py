@@ -69,6 +69,8 @@ def test_elements_become_lightnet_states() -> None:
     assert group_state([_element(3, shape=3)]) == "green_right_arrow"
     assert group_state([_element(1), _element(3, shape=2)]) == "red_solid"  # the circle first
     assert group_state([_element(1, status=1)]) == "stateless"
+    assert group_state([_element(2, status=3)]) == "yellow_solid"  # flashing: drawn lit
+    assert group_state([_element(3, status=0)]) == "unknown"  # status unknown: not lit
     assert group_state([]) == "unknown"
     assert group_state([_element(0)]) == "unknown"
     assert set(LEGACY_STATE_MAP.values()) == {"red", "yellow", "green", "unknown"}
