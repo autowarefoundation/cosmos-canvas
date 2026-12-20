@@ -118,6 +118,19 @@ def test_a_schedule_sets_every_head_and_repeats() -> None:
     assert ScheduledLightStates([[0, "unknown"]], ["a"]).heads(100.0) == {"a": "unknown"}
 
 
+def test_a_schedule_sets_every_head_the_map_draws(tmp_path: Path) -> None:
+    from cosmos_canvas.sim_auto.light_states import open_light_states
+
+    # a third head that no regulatory element refers to
+    osm = tmp_path / "lanelet2_map.osm"
+    osm.write_text(OSM.replace("</osm>", """  <node id="7" lat="0" lon="0"><tag k="local_x" v="30.0"/><tag k="local_y" v="0.5"/><tag k="ele" v="4.0"/></node>
+  <node id="8" lat="0" lon="0"><tag k="local_x" v="30.0"/><tag k="local_y" v="-0.5"/><tag k="ele" v="4.0"/></node>
+  <way id="13"><nd ref="7"/><nd ref="8"/><tag k="type" v="traffic_light"/><tag k="height" v="1.2"/></way>
+</osm>"""))
+    lights = open_light_states({"schedule": [[0, "red_solid"]]}, osm)
+    assert lights.heads(0.0) == dict.fromkeys(["lanelet2/10", "lanelet2/11", "lanelet2/13"], "red_solid")
+
+
 def test_a_schedule_with_an_unknown_state_is_refused() -> None:
     from cosmos_canvas.sim_auto.light_states import ScheduledLightStates
 

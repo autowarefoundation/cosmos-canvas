@@ -228,16 +228,9 @@ class Cosmos3Renderer(Renderer):
                     count = replace_traffic_lights(*self._rdshq, path)
                     log.info("traffic lights: %d heads from %s, in place of the OpenDRIVE's signals", count, path)
                     if self.light_topic and self._light_states is None:
-                        from .lanelet2_lights import light_groups
-                        from .light_states import ScheduledLightStates, TopicLightStates
+                        from .light_states import open_light_states
 
-                        groups = light_groups(path)
-                        if isinstance(self.light_topic, dict):
-                            self._light_states = ScheduledLightStates(
-                                self.light_topic.get("schedule", []), [h for v in groups.values() for h in v],
-                                self.light_topic.get("repeat_after"))
-                        else:
-                            self._light_states = TopicLightStates(str(self.light_topic), groups)
+                        self._light_states = open_light_states(self.light_topic, path)
                 # the FlashDreams engine draws no LiDAR control: no map points on the GPU
                 self._lidar_control = LidarControl(*self._rdshq) if self.engine == "framework" else None
                 self._map_key = key

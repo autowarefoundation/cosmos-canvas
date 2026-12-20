@@ -25,6 +25,7 @@ import logging
 import os
 import threading
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 
 log = logging.getLogger("cosmos_canvas.sim_auto")
 
@@ -72,12 +73,16 @@ def head_states(group_states: Mapping[int, str], groups: Mapping[int, list[str]]
     return heads
 
 
+def _feature_id(label: dict) -> str:
+    attributes = label["labelData"]["shape3d"]["attributes"]
+    return next(a["text"] for a in attributes if a.get("name") == "feature_id")
+
+
 def status_dict(labels: list[dict], states: Mapping[str, str]) -> dict[str, dict]:
     """The cookbook's per-frame status record (one frame) for the clip's ``3d_traffic_lights`` labels."""
     out = {}
     for index, label in enumerate(labels):
-        attributes = label["labelData"]["shape3d"]["attributes"]
-        feature_id = next(a["text"] for a in attributes if a.get("name") == "feature_id")
+        feature_id = _feature_id(label)
         out[str(index)] = {"feature_id": feature_id, "state": [states.get(feature_id, "unknown")]}
     return out
 
@@ -198,3 +203,16 @@ class TopicLightStates:
         for entity in entities:
             if entity is not None:
                 entity.__del__()
+
+
+def open_light_states(option: str | Mapping, osm_path: str | Path) -> ScheduledLightStates | TopicLightStates:
+    """The renderer's ``traffic_light_states`` for the heads drawn from a lanelet2 map: a ROS 2 topic
+    (``TopicLightStates``; the map's regulatory elements name the heads), or ``{schedule, repeat_after}``
+    (``ScheduledLightStates`` over every head the map draws, whether a regulatory element refers to it or not).
+    """
+    from .lanelet2_lights import light_groups, light_labels
+
+    if isinstance(option, Mapping):
+        heads = [_feature_id(label) for label in light_labels(osm_path)]
+        return ScheduledLightStates(option.get("schedule", []), heads, option.get("repeat_after"))
+    return TopicLightStates(str(option), light_groups(osm_path))
