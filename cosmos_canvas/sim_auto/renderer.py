@@ -227,9 +227,13 @@ class Cosmos3Renderer(Renderer):
                     path = world.resolve(self.lanelet2_map)
                     count = replace_traffic_lights(*self._rdshq, path)
                     log.info("traffic lights: %d heads from %s, in place of the OpenDRIVE's signals", count, path)
-                    if self.light_topic and self._light_states is None:
+                    if self.light_topic:
                         from .light_states import open_light_states
 
+                        # a new map has other heads and regulatory elements: the states follow it
+                        if self._light_states is not None:
+                            self._light_states.close()
+                            self._light_states = None
                         self._light_states = open_light_states(self.light_topic, path)
                 # the FlashDreams engine draws no LiDAR control: no map points on the GPU
                 self._lidar_control = LidarControl(*self._rdshq) if self.engine == "framework" else None
@@ -551,12 +555,12 @@ class Cosmos3Renderer(Renderer):
 
     def _camera_controls(self, rollout: _Rollout, frames: range) -> np.ndarray:
         """[V,F,720,1280,3] WSM control frames of the configured cameras at stream ``frames``."""
-        def lights(f: int) -> dict[str, str] | None:
-            return self._light_states.heads(f * FRAME_SECONDS) if self._light_states is not None else None
-
+        # one read per frame, so that every camera's frame shows the same states
+        lights = {f: self._light_states.heads(f * FRAME_SECONDS) if self._light_states is not None else None
+                  for f in frames}
         controls = np.stack([
             np.stack([rollout.wsm[key].render(self._camera_pose(rollout, key, rollout.t0 + f * FRAME_SECONDS),
-                                              self._boxes(rollout, rollout.t0 + f * FRAME_SECONDS), lights(f))
+                                              self._boxes(rollout, rollout.t0 + f * FRAME_SECONDS), lights[f])
                       for f in frames])
             for key in self.cameras])
         if self._recorder is not None:

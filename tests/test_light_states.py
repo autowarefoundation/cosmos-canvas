@@ -214,3 +214,28 @@ def test_a_message_that_does_not_read_keeps_the_last_states(caplog: pytest.LogCa
         assert lights.heads() == {"a": "red_solid"}
     assert len(caplog.records) == 1  # warned once
     assert "autoware_msgs 1.8.0" in caplog.messages[0]
+
+
+def test_the_renderer_takes_the_heads_of_a_new_map(tmp_path: Path) -> None:
+    pytest.importorskip("cosmos_auto")  # the renderer's lenses
+    from carla_canvas import WorldInfo
+
+    from cosmos_canvas.sim_auto.renderer import GENERATED_SIZE, Cosmos3Renderer
+
+    renderer = Cosmos3Renderer({"engine": "flashdreams", "lanelet2_map": "lanelet2_map.osm",
+                                "traffic_light_states": {"schedule": [[0, "red_solid"]]}})
+    renderer._export_rdshq = lambda xodr: (tmp_path / "rds_hq" / str(len(xodr)), "clip")
+    renderer._load_stream = lambda world: SimpleNamespace(size=GENERATED_SIZE[renderer.resolution],
+                                                          reset=lambda: None)
+    renderer._lidar_grid = object()  # no LiDAR here
+    town_a, town_b = tmp_path / "a", tmp_path / "b"
+    town_a.mkdir()
+    town_b.mkdir()
+    _osm(town_a)
+    (town_b / "lanelet2_map.osm").write_text(OSM.replace('way id="10"', 'way id="20"'))
+    renderer.load_world(WorldInfo("Carla/Maps/A", 1, {}, base_dir=town_a, opendrive="<OpenDRIVE/>"))
+    assert set(renderer._light_states.heads(0.0)) == {"lanelet2/10", "lanelet2/11"}
+    renderer.load_world(WorldInfo("Carla/Maps/B", 1, {}, base_dir=town_b, opendrive="<OpenDRIVE />"))
+    assert set(renderer._light_states.heads(0.0)) == {"lanelet2/20", "lanelet2/11"}
+    renderer.close()
+    assert renderer._light_states is None
