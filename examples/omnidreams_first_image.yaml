@@ -1,6 +1,6 @@
 # The WSM v4 control for NVIDIA's Cosmos3-Nano-Transfer-Auto, from which the OmniDreams backend's
 # first image is made (cosmos_canvas/omnidreams/first_image.py). Run it where the Sim-Auto backend
-# runs (cosmos-framework's cosmos_auto, a GPU for its renderer), in a scenario or through
+# runs (the control renderers' cosmos_auto, a GPU for them), in a scenario or through
 # scripts/replay_tracks.py; CARLA cameras get black while it records.
 renderer:
   backend: cosmos_canvas.omnidreams.first_image:WsmCapture
