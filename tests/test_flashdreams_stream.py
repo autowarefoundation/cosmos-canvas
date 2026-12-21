@@ -61,3 +61,78 @@ def test_chunk_one_takes_no_controls_of_its_own() -> None:
     stream.next_chunk = 2
     with pytest.raises(ValueError, match="chunk 1"):
         stream.step(None)
+
+
+def test_a_new_rollout_keeps_the_codec_weights_and_gets_new_caches(monkeypatch) -> None:
+    """Restarting a rollout loads neither the Wan 2.2 encoder nor the TAEHV-super decoder again,
+    and gives every camera's encode stream and the decoder a cache of their own."""
+    import sys
+    import types
+
+    from cosmos_canvas.sim_auto.flashdreams_stream import FlashDreamsStream
+
+    loads = {"encoder": 0, "decoder": 0}
+    used = {"encoder": [], "decoder": []}  # the cache each call was given
+
+    class Cache:
+        pass
+
+    class Encoder:
+        def initialize_autoregressive_cache(self):
+            return Cache()
+
+        def __call__(self, clip, *, cache):
+            used["encoder"].append(cache)
+            return torch.zeros(1, 4, 1, 2, 2)
+
+    class Decoder(torch.nn.Module):
+        def __init__(self, **kwargs):
+            super().__init__()
+            loads["decoder"] += 1
+            self.w = torch.nn.Parameter(torch.zeros(1))
+
+        def prepare_cache(self):
+            return Cache()
+
+        def decode(self, z, *, cache):
+            used["decoder"].append(cache)
+            return torch.zeros(1)
+
+    def load_encoder(**kwargs):
+        loads["encoder"] += 1
+        return Encoder(), torch.device("cpu")
+
+    def chunk_decoder(step, *, len_t, num_views):
+        return step
+
+    fakes = {
+        "cosmos3_nano_sim_auto": types.ModuleType("cosmos3_nano_sim_auto"),
+        "cosmos3_nano_sim_auto.impl": types.ModuleType("cosmos3_nano_sim_auto.impl"),
+        "cosmos3_nano_sim_auto.impl.decode": types.SimpleNamespace(multiview_chunk_decoder=chunk_decoder),
+        "cosmos3_nano_sim_auto.inputs": types.SimpleNamespace(_load_control_encoder=load_encoder),
+        "cosmos_interactive": types.ModuleType("cosmos_interactive"),
+        "cosmos_interactive._taehv_super": types.SimpleNamespace(SuperTAEHV=Decoder),
+        "cosmos_interactive._vae": types.SimpleNamespace(TAEW2_2_SUPER_CHECKPOINT="taehv.safetensors"),
+    }
+    for name, module in fakes.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    stream = FlashDreamsStream.__new__(FlashDreamsStream)
+    stream.num_views, stream.device, stream._codec_weights = 2, "cpu", None
+
+    def rollout():
+        """Two chunks of a rollout: the caches each camera's stream and the decoder used."""
+        streams, decode = stream._codecs(torch.float32)
+        for _ in range(2):
+            for encode in streams:
+                encode(torch.zeros(1, 3, 2, 2))
+            decode(torch.zeros(1))
+        enc, dec = used["encoder"][-4:], used["decoder"][-2:]
+        assert enc[0] is enc[2] and enc[1] is enc[3], "a camera keeps its cache from chunk to chunk"
+        assert enc[0] is not enc[1], "each camera has a cache of its own"
+        assert dec[0] is dec[1], "the decoder keeps its cache from chunk to chunk"
+        return enc[:2], dec[0]
+
+    first_enc, first_dec = rollout()
+    second_enc, second_dec = rollout()
+    assert loads == {"encoder": 1, "decoder": 1}
+    assert all(a is not b for a in first_enc for b in second_enc) and first_dec is not second_dec
