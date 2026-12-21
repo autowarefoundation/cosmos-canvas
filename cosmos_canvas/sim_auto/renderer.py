@@ -70,6 +70,7 @@ A checkpoint fine-tuned on another vehicle's cameras, here with the FlashDreams 
           camera_front_wide_120fov:              # file's camera properties)
             {width: 1280, height: 704, cx: 640.0, cy: 352.0, polynomial: [0, 560, ...],
              polynomial_type: angle_to_pixeldist, linear_cde: [1.0, 0, 0]}
+        wsm_palette: /path/to/finetune/wsm_palette.json  # the WSM colours it was trained on (palette.py)
 
 With ``lenses``, a camera's WSM control is drawn through its own lens at the
 lens' size and resized to cover 1280x720 and center-cropped, as cosmos-framework
@@ -219,6 +220,8 @@ class Cosmos3Renderer(Renderer):
         self._light_states = None
         if self.engine not in ("framework", "flashdreams"):
             raise ValueError(f"engine {self.engine!r}: framework or flashdreams")
+        self.wsm_palette = o.get("wsm_palette")
+        self._palette_applied = False
         self._recorder = None
         if o.get("record_dir"):
             from .record import Recorder
@@ -242,6 +245,13 @@ class Cosmos3Renderer(Renderer):
             if not world.opendrive:
                 raise RuntimeError("cosmos3 needs the map's OpenDRIVE (carla_canvas protocol 2)")
             self._map_name = world.map_name
+            if self.wsm_palette and not self._palette_applied:
+                from .palette import apply_palette, load_palette
+
+                path = world.resolve(self.wsm_palette)
+                kept = apply_palette(load_palette(path))
+                self._palette_applied = True
+                log.info("WSM colours from %s%s", path, f"; cosmos_auto's kept for {kept}" if kept else "")
             key = "xodr:" + hashlib.sha256(world.opendrive.encode()).hexdigest()
             if key != self._map_key:
                 self._rdshq = self._export_rdshq(world.opendrive)
