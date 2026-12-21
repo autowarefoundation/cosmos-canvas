@@ -49,6 +49,9 @@ Configuration (``renderer`` section of the carla_canvas file)::
         actors: ["vehicle.*", "walker.pedestrian.*"]
         engine: framework        # or flashdreams (cameras only, about 3x faster; see below)
         record_dir: /tmp/cosmos3_record  # optional: write each frame's WSM and generated image (record.py)
+        lanelet2_map: /path/to/lanelet2_map.osm  # optional: the traffic lights' heads from this map (see below)
+        traffic_light_states: /perception/traffic_light_recognition/external/traffic_signals  # optional (below)
+        # or, offline: traffic_light_states: {schedule: [[0, red_solid], [3, green_solid]], repeat_after: 6}
 
 ``engine: flashdreams`` generates with NVIDIA's FlashDreams runtime
 (flashdreams_stream.py) instead of cosmos-framework's sampler: the cameras
@@ -57,7 +60,19 @@ is the duration the captions state). ``compile_denoise: default`` compiles its
 denoiser; ``denoise_steps`` overrides the checkpoint's four denoising steps.
 
 Traffic-light states are not drawn (carla_canvas does not send them): lights are
-"unknown" in the controls.
+"unknown" in the controls. Where they are drawn: CARLA's OpenDRIVE has a light
+as a signal at the foot of its pole, so roadgen's boxes stand on the ground.
+``lanelet2_map`` (the town's lanelet2 map, as Autoware's CARLA maps are, drawn in
+OpenDRIVE's frame) draws the light heads instead, where they hang
+(lanelet2_lights.py). With it, ``traffic_light_states`` (a ROS 2 topic of
+``autoware_perception_msgs/TrafficLightGroupArray``, as autoware_carla_interface_v2
+publishes CARLA's states to Autoware) colours each head by its group's latest state
+(light_states.py). The topic is read over DDS with the cyclonedds package
+(``cosmos-canvas[ros]``), with no ROS installation: Autoware on rmw_cyclonedds_cpp
+in the same ``ROS_DOMAIN_ID``, ``CYCLONEDDS_URI`` as for Autoware. For offline replays,
+``traffic_light_states`` may instead be a schedule that sets every head to one
+state at a time: ``{schedule: [[start_seconds, state], ...], repeat_after: s}``
+(the rollout's time; states as NVIDIA's LightNet names them, e.g. ``red_solid``).
 """
 
 from __future__ import annotations
@@ -171,6 +186,13 @@ class Cosmos3Renderer(Renderer):
         self.reset_gap = float(o.get("reset_after_seconds", 1.0))
         self.setup_args = [str(a) for a in o.get("setup_args", [])]
         self.engine = str(o.get("engine", "framework"))
+        self.lanelet2_map = str(o["lanelet2_map"]) if o.get("lanelet2_map") else None
+        self.light_topic = o.get("traffic_light_states") or None
+        if self.light_topic is not None and not isinstance(self.light_topic, (str, dict)):
+            raise ValueError("traffic_light_states: a ROS 2 topic, or {schedule: [[seconds, state], ...]}")
+        if self.light_topic and not self.lanelet2_map:
+            raise ValueError("traffic_light_states needs lanelet2_map: the states name lanelet2 regulatory elements")
+        self._light_states = None
         if self.engine not in ("framework", "flashdreams"):
             raise ValueError(f"engine {self.engine!r}: framework or flashdreams")
         self._recorder = None
@@ -199,6 +221,20 @@ class Cosmos3Renderer(Renderer):
             key = "xodr:" + hashlib.sha256(world.opendrive.encode()).hexdigest()
             if key != self._map_key:
                 self._rdshq = self._export_rdshq(world.opendrive)
+                if self.lanelet2_map:
+                    from .lanelet2_lights import replace_traffic_lights
+
+                    path = world.resolve(self.lanelet2_map)
+                    count = replace_traffic_lights(*self._rdshq, path)
+                    log.info("traffic lights: %d heads from %s, in place of the OpenDRIVE's signals", count, path)
+                    if self.light_topic:
+                        from .light_states import open_light_states
+
+                        # a new map has other heads and regulatory elements: the states follow it
+                        if self._light_states is not None:
+                            self._light_states.close()
+                            self._light_states = None
+                        self._light_states = open_light_states(self.light_topic, path)
                 # the FlashDreams engine draws no LiDAR control: no map points on the GPU
                 self._lidar_control = LidarControl(*self._rdshq) if self.engine == "framework" else None
                 self._map_key = key
@@ -264,6 +300,9 @@ class Cosmos3Renderer(Renderer):
         with self._lock:  # after a chunk being generated, whose frames the recorder then writes
             if self._recorder is not None:
                 self._recorder.close()
+            if self._light_states is not None:
+                self._light_states.close()
+                self._light_states = None
             self._rollout = None
             self._stream = None
             if self._tmp is not None:
@@ -516,9 +555,12 @@ class Cosmos3Renderer(Renderer):
 
     def _camera_controls(self, rollout: _Rollout, frames: range) -> np.ndarray:
         """[V,F,720,1280,3] WSM control frames of the configured cameras at stream ``frames``."""
+        # one read per frame, so that every camera's frame shows the same states
+        lights = {f: self._light_states.heads(f * FRAME_SECONDS) if self._light_states is not None else None
+                  for f in frames}
         controls = np.stack([
             np.stack([rollout.wsm[key].render(self._camera_pose(rollout, key, rollout.t0 + f * FRAME_SECONDS),
-                                              self._boxes(rollout, rollout.t0 + f * FRAME_SECONDS))
+                                              self._boxes(rollout, rollout.t0 + f * FRAME_SECONDS), lights[f])
                       for f in frames])
             for key in self.cameras])
         if self._recorder is not None:

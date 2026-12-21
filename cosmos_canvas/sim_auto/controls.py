@@ -15,7 +15,8 @@ known in advance):
   rolling shutter.
 
 Here the map comes from roadgen's RDS-HQ export of the CARLA map's OpenDRIVE
-(the layers are static; their tars are read as the CLI reads them), and the
+(its traffic lights optionally from a lanelet2 map, lanelet2_lights.py; the
+layers are static; their tars are read as the CLI reads them), and the
 per-frame inputs (camera / LiDAR poses, boxes) from the simulator, so one frame
 or sweep is drawn at a time with the CLI's own drawing functions. Three steps
 of the CLI read the whole clip and are replaced by causal ones:
@@ -24,8 +25,9 @@ of the CLI read the whole clip and are replaced by causal ones:
   pose's plane) is averaged over the last 10 frames only;
 * static boxes are not averaged over the clip (``fix_static_objects``), nor are
   boxes interpolated between labels (every frame has its own);
-* traffic lights have no per-frame state (carla_canvas does not send light
-  states): they are drawn in the "unknown" colour.
+* traffic lights have no per-frame state from carla_canvas (it does not send
+  light states): they are drawn in the "unknown" colour, unless the renderer
+  passes the heads' states of the moment (light_states.py).
 """
 
 from __future__ import annotations
@@ -167,8 +169,12 @@ class WsmCamera:
         return {"normal": normal / np.linalg.norm(normal),
                 "ground_point": np.mean([p["ground_point"] for p in self._planes], axis=0)}
 
-    def render(self, camera_pose: np.ndarray, boxes: list[Box]) -> np.ndarray:
-        """(720, 1280, 3) uint8: the control frame for an OpenCV camera-to-world pose (map frame)."""
+    def render(self, camera_pose: np.ndarray, boxes: list[Box],
+               light_states: dict[str, str] | None = None) -> np.ndarray:
+        """(720, 1280, 3) uint8: the control frame for an OpenCV camera-to-world pose (map frame).
+
+        ``light_states``: head feature id -> WSM state (light_states.py); None draws every light "unknown".
+        """
         import cv2
         from cosmos_auto.wm import cli
 
@@ -183,8 +189,13 @@ class WsmCamera:
             if plane is not None:
                 geom.set_level_plane(plane)
         tl_positions, tl_to_rgb, tl_legacy = static["tl"]
+        tl_status = None
+        if light_states is not None and tl_positions:
+            from .light_states import LEGACY_STATE_MAP, status_dict
+
+            tl_status, tl_legacy = status_dict(tl_positions, light_states), LEGACY_STATE_MAP
         geometry += cli.create_traffic_light_status_geometry_objects_from_data_v4(
-            tl_positions, None, 0, camera_pose, camera, tl_to_rgb, legacy_state_map=tl_legacy, level_plane=plane)
+            tl_positions, tl_status, 0, camera_pose, camera, tl_to_rgb, legacy_state_map=tl_legacy, level_plane=plane)
         signs, sign_to_rgb, other_sign_rgb = static["signs"]
         geometry += cli.create_traffic_sign_geometry_objects_from_data_v4(
             signs, camera_pose, camera, sign_to_rgb, other_sign_rgb,
