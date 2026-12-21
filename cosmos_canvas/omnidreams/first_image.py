@@ -16,7 +16,7 @@ of which the first frame is kept. Three steps, each in the environment it needs:
    generated camera's mount (the OmniDreams ``camera`` file) on the ego's ``base_link``.
    It writes to ``out_dir``: ``wsm.mp4``, the caption, ``request.jsonl`` (cosmos-framework's
    inference request) and ``lens.json`` (the lens Transfer-Auto generates the view in).
-   Needs the cookbook's ``cosmos_auto`` (cosmos-framework) and a GPU for its renderer;
+   Needs the control renderers' ``cosmos_auto`` (NVIDIA/cosmos's Sim-Auto skill) and a GPU;
    CARLA cameras get black.
 2. cosmos-framework's inference on ``request.jsonl`` with the Transfer-Auto snapshot.
 3. ``python -m cosmos_canvas.omnidreams.first_image pick <generated.mp4> <out_dir>/lens.json

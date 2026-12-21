@@ -53,7 +53,7 @@ The first chunk continues an image of the scene's start (`first_image`, the gene
 
 For NVIDIA's checkpoint, [Cosmos3-Nano-Transfer-Auto](https://huggingface.co/nvidia/Cosmos3-Nano-Transfer-Auto) makes the first image from the scene alone: text-to-video from a WSM v4 control and a caption, of which the first frame is kept (`cosmos_canvas/omnidreams/first_image.py`):
 
-1. Capture the control with the renderer `cosmos_canvas.omnidreams.first_image:WsmCapture`, in a scenario or through `scripts/replay_tracks.py` (see [examples/omnidreams_first_image.yaml](examples/omnidreams_first_image.yaml)). It draws the scene's first 93 frames (30 Hz) as `camera_front_wide_120fov`'s WSM v4 control, with the Sim-Auto backend's per-frame WSM renderer, from the OmniDreams camera's mount on the ego, and writes `wsm.mp4`, the caption, `request.jsonl` and `lens.json`. It runs where the Sim-Auto backend runs (cosmos-framework's `cosmos_auto`, a GPU for its renderer).
+1. Capture the control with the renderer `cosmos_canvas.omnidreams.first_image:WsmCapture`, in a scenario or through `scripts/replay_tracks.py` (see [examples/omnidreams_first_image.yaml](examples/omnidreams_first_image.yaml)). It draws the scene's first 93 frames (30 Hz) as `camera_front_wide_120fov`'s WSM v4 control, with the Sim-Auto backend's per-frame WSM renderer, from the OmniDreams camera's mount on the ego, and writes `wsm.mp4`, the caption, `request.jsonl` and `lens.json`. It runs where the Sim-Auto backend runs (the control renderers' `cosmos_auto`, a GPU for them).
 2. Generate with cosmos-framework:
 
    ```bash
@@ -78,7 +78,7 @@ The renderer needs:
 - `carla-canvas`, `roadgen` and Pillow on top. In FlashDreams' image, which has numpy, scipy, OpenCV and protobuf 7.35, a target directory on `PYTHONPATH` is enough:
 
 ```bash
-uv pip install --target deps --python-version 3.12 --no-deps carla-canvas==0.2.1 roadgen==0.37.1 'grpcio>=1.84'
+uv pip install --target deps --python-version 3.12 --no-deps carla-canvas==0.4.0 roadgen==0.46.0 'grpcio>=1.84'
 ```
 
 ### Check without CARLA
@@ -142,19 +142,21 @@ Checked against the framework's batch inference on the same controls:
 The renderer needs:
 
 - a [cosmos-framework](https://github.com/NVIDIA/cosmos-framework) checkout and its environment;
-- the cookbook's control renderers (`.agents/skills/cookbooks/cosmos3/simulation/auto/wsm`, with Git LFS);
-- `carla-canvas` and `roadgen`.
+- the control renderers (`cosmos_auto`): `skills/cosmos3-inference-simulation-auto/scripts/wsm` of [NVIDIA/cosmos](https://github.com/NVIDIA/cosmos), the Sim-Auto skill's world-scenario-map renderer;
+- `carla-canvas` and `roadgen`. For the renderer's ROS 2 output without a ROS installation (`ros.backend: cyclonedds`), `carla-canvas[ros]`.
 
 On GPUs FlashAttention-4 has no kernels for (sm120: RTX PRO 6000, RTX 50 series), the model needs [NVIDIA/cosmos-framework#302](https://github.com/NVIDIA/cosmos-framework/pull/302). Until it is merged, use the branch `fix/sm120-gapped-replay` of [hakuturu583/cosmos-framework](https://github.com/hakuturu583/cosmos-framework/tree/fix/sm120-gapped-replay).
 
 carla-canvas needs protobuf ≥ 7.35. In the framework's environment that breaks wandb < 0.31, which the model imports. One way to set it up is a venv on top of the framework's:
 
 ```bash
+git clone --filter=blob:none --sparse https://github.com/NVIDIA/cosmos.git
+git -C cosmos sparse-checkout set skills/cosmos3-inference-simulation-auto/scripts/wsm
 uv venv -p cosmos-framework/.venv/bin/python canvas-venv
 SP=canvas-venv/lib/python3.13/site-packages
 echo "import site; site.addsitedir('$PWD/cosmos-framework/.venv/lib/python3.13/site-packages')" > $SP/zz_cosmos_framework.pth
-printf '%s\n' $PWD/cosmos-framework/.agents/skills/cookbooks/cosmos3/simulation/auto/wsm $PWD/cosmos-canvas > $SP/cosmos_canvas_src.pth
-uv pip install -p canvas-venv/bin/python carla-canvas==0.2.0 roadgen==0.37.1 'moderngl>=5.10' 'python-pycg>=0.7' mpire minio 'shapely>=2.1'
+printf '%s\n' $PWD/cosmos/skills/cosmos3-inference-simulation-auto/scripts/wsm $PWD/cosmos-canvas > $SP/cosmos_canvas_src.pth
+uv pip install -p canvas-venv/bin/python carla-canvas==0.4.0 roadgen==0.46.0 'moderngl>=5.10' 'python-pycg>=0.7' mpire minio 'shapely>=2.1'
 uv pip install -p canvas-venv/bin/python --no-deps 'wandb>=0.31'
 # then remove from canvas-venv every package the framework's venv already has, except grpcio and protobuf
 ```
@@ -204,14 +206,14 @@ cd flashdreams && uv sync --frozen --inexact --python 3.12 \
 uv venv -p flashdreams/.venv/bin/python fd-canvas-venv
 SP=fd-canvas-venv/lib/python3.12/site-packages
 echo "import site; site.addsitedir('$PWD/flashdreams/.venv/lib/python3.12/site-packages')" > $SP/zz_flashdreams.pth
-printf '%s\n' $PWD/cosmos-framework/.agents/skills/cookbooks/cosmos3/simulation/auto/wsm $PWD/cosmos-canvas > $SP/cosmos_canvas_src.pth
-uv pip install -p fd-canvas-venv/bin/python carla-canvas==0.2.0 roadgen==0.37.1 'moderngl>=5.10' 'python-pycg>=0.7' \
+printf '%s\n' $PWD/cosmos/skills/cosmos3-inference-simulation-auto/scripts/wsm $PWD/cosmos-canvas > $SP/cosmos_canvas_src.pth
+uv pip install -p fd-canvas-venv/bin/python carla-canvas==0.4.0 roadgen==0.46.0 'moderngl>=5.10' 'python-pycg>=0.7' \
   mpire minio 'shapely>=2.1' hydra-core omegaconf termcolor webdataset trimesh imageio matplotlib pyquaternion ray
 ```
 
-- The cookbook's control renderers come from a cosmos-framework checkout, as for the framework engine. cosmos-framework itself is not needed.
+- The control renderers come from NVIDIA/cosmos (the sparse checkout above), as for the framework engine. cosmos-framework is not needed.
 - FlashDreams' `uv sync` builds an AV1 codec, which needs `yasm`.
-- Start the renderer with `CUDA_HOME` and `LD_LIBRARY_PATH` pointing at `flashdreams/.venv/lib/python3.12/site-packages/nvidia/cu13`.
+- Without a CUDA 13 toolkit on the system, start the renderer with `CUDA_HOME` and `LD_LIBRARY_PATH` pointing at `flashdreams/.venv/lib/python3.12/site-packages/nvidia/cu13`. With NVIDIA's driver 620 and CUDA 13.5 installed, it runs without them.
 
 On an RTX PRO 6000 Max-Q with six cameras at 480p, a 0.4 s chunk takes about 6 s instead of about 20 s (drawing the controls 0.5 s, generating 5.3 s, decoding 0.1 s).
 In a CARLA closed loop on an H100 with one camera at 480p, a chunk took 0.6 s (drawing the controls 0.17 s, generating 0.43 s) instead of 4.2 s with the framework engine and its LiDAR, and a simulated second 5.5 s of wall clock instead of 14.5 s.
