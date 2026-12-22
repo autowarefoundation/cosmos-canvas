@@ -244,6 +244,23 @@ A camera on the ego whose size or fov is none of the configured cameras' is left
     reference_poly: "pixeldist_to_angle"
 ```
 
+### A checkpoint fine-tuned on another vehicle's camera
+
+A Sim-Auto checkpoint fine-tuned in cosmos-framework on another vehicle's camera was trained on controls drawn through that camera's lens, and possibly in other colours than cosmos_auto's. Two options draw its controls the way it was trained:
+
+```yaml
+  options:
+    checkpoint: /path/to/finetune                 # its HF export
+    cameras: [camera_front_wide_120fov]           # the view slot it was trained in
+    lenses:                                       # per slot: the vehicle's F-theta lens (a NVIDIA rig file's camera properties)
+      camera_front_wide_120fov:
+        {width: 1280, height: 704, cx: 640.0, cy: 352.0, polynomial: [0.0, 560.0], polynomial_type: angle_to_pixeldist}
+    wsm_palette: /path/to/wsm_palette.json
+```
+
+- `lenses`: the control is drawn at the lens' size, then resized to cover 1280x720 and center-cropped, as cosmos-framework prepares a training clip. The CARLA camera standing for the slot must be that lens on the generated frame; `python -m cosmos_canvas.sim_auto.camera` prints the Hyperion lens, so take this one from a recorded rollout's `meta.json` (`record_dir`). Its size and `fov` are as in [Cameras](#cameras).
+- `wsm_palette`: a JSON file of colour tables with the keys of cosmos_auto's colour files (`cosmos_auto/wm/color_scheme/*.json`), applied when the first world loads. Keys it leaves out keep cosmos_auto's colours and are logged.
+
 ### Recording a rollout
 
 `record_dir` writes what the model was given and what it generated, for every rollout and with either engine (`cosmos_canvas/sim_auto/record.py`). The images are written on a background thread, so recording costs the rollout little time.
