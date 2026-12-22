@@ -65,6 +65,34 @@ def shrink_controls(frames: torch.Tensor, size_hw: tuple[int, int]) -> torch.Ten
     return cropped.round_().clamp_(0, 255).to(torch.uint8).permute(0, 2, 3, 1).contiguous()
 
 
+def _encode_stream(encoder, device, dtype: torch.dtype):
+    """One camera's control encode stream on a loaded Wan 2.2 encoder, with a cache of its own
+    (as FlashDreams' ``make_control_encode_streams`` makes each of its streams)."""
+    cache = encoder.initialize_autoregressive_cache()
+
+    def encode_fn(clip: torch.Tensor) -> torch.Tensor:
+        if clip.ndim != 4 or clip.shape[1] != 3:
+            raise ValueError(f"expected a [T, 3, H, W] clip, got {tuple(clip.shape)}")
+        with torch.no_grad():
+            latent = encoder(clip.to(device=device, dtype=dtype)[None], cache=cache)  # the cache advances in place
+        return latent[0].transpose(0, 1).contiguous()
+
+    return encode_fn
+
+
+def _decode_step(decoder, dtype: torch.dtype):
+    """A batched, cache-carrying decode on a loaded TAEHV-super decoder, with a cache of its own
+    (as FlashDreams' ``make_multiview_chunk_decoder`` makes it; the rollout's latents are normalized)."""
+    device = next(decoder.parameters()).device
+    cache = decoder.prepare_cache()
+
+    def decode_step(z: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            return decoder.decode(z.to(device=device, dtype=dtype), cache=cache).mul(2).sub(1).float()
+
+    return decode_step
+
+
 class FlashDreamsStream:
     """One rollout of Cosmos3-Nano-Sim-Auto's cameras with FlashDreams, stepped a chunk at a time.
 
@@ -100,6 +128,7 @@ class FlashDreamsStream:
         self.seed = int(seed)
         self.device = device
         self.compile_denoise = compile_denoise
+        self._codec_weights = None  # (encoder, its device, decoder): loaded once, kept across rollouts
         self._load(str(checkpoint), list(captions), resolution, horizon_seconds, denoise_steps)
         self._reset_state()
 
@@ -177,19 +206,46 @@ class FlashDreamsStream:
 
     def _build(self) -> None:
         from cosmos3_nano_sim_auto.impl.conditioning.control_provider import RenderedControls
-        from cosmos3_nano_sim_auto.impl.decode import make_multiview_chunk_decoder
         from cosmos3_nano_sim_auto.impl.rollout import ChunkRollout
-        from cosmos3_nano_sim_auto.inputs import make_control_encode_streams
 
         network = self.network
         dtype = network.config.dtype
-        controls = RenderedControls(self._render,
-                                    make_control_encode_streams(self.num_views, dtype=dtype, device=self.device),
-                                    geometry=self.geometry, latent_patch_size=self._latent_patch_size)
+        streams, self._decode = self._codecs(dtype)
+        controls = RenderedControls(self._render, streams, geometry=self.geometry,
+                                    latent_patch_size=self._latent_patch_size)
         self._rollout = ChunkRollout(network, geometry=self.geometry, control_tokens=controls,
                                      text_ids=self.prompt.text_ids, view_text_tokens=self.prompt.view_text_tokens,
                                      **self._rollout_args)
-        self._decode = make_multiview_chunk_decoder(num_views=self.num_views, dtype=dtype, device=self.device)
+
+    def _codecs(self, dtype: torch.dtype):
+        """A new rollout's control encode streams and chunk decoder: the weights loaded once, the caches new.
+
+        FlashDreams' ``make_control_encode_streams`` and ``make_multiview_chunk_decoder`` read the
+        Wan 2.2 encoder and the TAEHV-super decoder from their checkpoints on every call (5-10 s),
+        which every rollout that restarts (the ego jumped, a new episode) paid again before its
+        first frame. Where FlashDreams has the pieces those factories are made of, the weights stay
+        here between rollouts and only the temporal caches are new, as each factory makes them;
+        with any other FlashDreams the factories run.
+        """
+        try:
+            from cosmos3_nano_sim_auto.impl.decode import multiview_chunk_decoder
+            from cosmos3_nano_sim_auto.inputs import _load_control_encoder
+            from cosmos_interactive._taehv_super import SuperTAEHV
+            from cosmos_interactive._vae import TAEW2_2_SUPER_CHECKPOINT
+        except ImportError:
+            from cosmos3_nano_sim_auto.impl.decode import make_multiview_chunk_decoder
+            from cosmos3_nano_sim_auto.inputs import make_control_encode_streams
+
+            return (make_control_encode_streams(self.num_views, dtype=dtype, device=self.device),
+                    make_multiview_chunk_decoder(num_views=self.num_views, dtype=dtype, device=self.device))
+        if self._codec_weights is None:
+            encoder, encoder_device = _load_control_encoder(dtype=dtype, checkpoint_path=None, device=self.device)
+            decoder = SuperTAEHV(checkpoint_path=TAEW2_2_SUPER_CHECKPOINT, use_cuda_graph=False, use_compile=False)
+            decoder = decoder.to(device=self.device, dtype=dtype).eval()
+            self._codec_weights = (encoder, encoder_device, decoder)
+        encoder, encoder_device, decoder = self._codec_weights
+        return ([_encode_stream(encoder, encoder_device, dtype) for _ in range(self.num_views)],
+                multiview_chunk_decoder(_decode_step(decoder, dtype), len_t=1, num_views=self.num_views))
 
     # -- stepping ---------------------------------------------------------------
 
