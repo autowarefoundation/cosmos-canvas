@@ -86,3 +86,21 @@ def test_tracking_the_ego_skips_another_programs_camera() -> None:
                            attributes=scene.actors[11].attributes)
     with pytest.raises(ValueError, match="none of the generated cameras: camera_front_wide_120fov"):
         renderer.render_camera(view)
+
+
+OWN_LENS = {"width": 1280, "height": 704, "cx": 631.3, "cy": 358.0, "polynomial": [0.0, 563.9, -126.3, 687.8],
+           "polynomial_type": "angle-to-pixeldistance", "linear_cde": [0.83, 0.0, 0.0]}
+
+
+def test_a_lens_of_its_own_makes_the_camera_that_lens() -> None:
+    renderer = Cosmos3Renderer({"resolution": "720", "engine": "flashdreams",
+                                "lenses": {"camera_front_wide_120fov": OWN_LENS}})
+    lens = renderer.lenses["camera_front_wide_120fov"]
+    lens.check_camera(1280, 720, 120.0)
+    assert lens.reference_poly == "angle_to_pixeldist"
+    assert lens.principal_point[0] == pytest.approx(631.3 * 1310 / 1280 - 15 - 0.5, abs=1e-4)
+
+
+def test_a_lens_is_for_a_generated_camera() -> None:
+    with pytest.raises(ValueError, match="not among the cameras"):
+        Cosmos3Renderer({"lenses": {"camera_cross_left_120fov": OWN_LENS}})
