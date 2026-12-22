@@ -51,6 +51,16 @@ NOMINAL_FOV = {
 }
 
 
+def cover_crop(native_wh: tuple[int, int], target_wh: tuple[int, int] = WSM_SIZE) -> tuple[int, int, int, int]:
+    """cosmos-framework's ``resize_and_center_crop``: the size a ``native_wh`` frame is resized
+    to so that it covers ``target_wh`` (width, height, rounded up), and the left and top of the
+    centre crop (rounded half to even, as torchvision does)."""
+    width, height = native_wh
+    ratio = max(target_wh[0] / width, target_wh[1] / height)
+    cover_w, cover_h = int(math.ceil(ratio * width)), int(math.ceil(ratio * height))
+    return cover_w, cover_h, int(round((cover_w - target_wh[0]) / 2.0)), int(round((cover_h - target_wh[1]) / 2.0))
+
+
 @dataclass(frozen=True)
 class GeneratedLens:
     """A Hyperion camera's F-theta lens on the generated frames.
@@ -86,6 +96,34 @@ class GeneratedLens:
         sy = WSM_SIZE[1] / ftheta.height * scale
         ox = -(WSM_SIZE[0] * scale - gw) / 2 - 0.5  # continuous -> pixel-centre coordinates
         oy = -(WSM_SIZE[1] * scale - gh) / 2 - 0.5
+        cx, cy = (float(v) for v in ftheta._center)
+        c, d, e = (float(v) for v in np.asarray(ftheta.linear_cde).ravel())
+        fw = np.asarray(ftheta._fw_poly.coef, np.float64) * sy
+        bw = np.asarray(ftheta._bw_poly.coef, np.float64) / sy ** np.arange(len(ftheta._bw_poly.coef))
+        return GeneratedLens(
+            camera_key=camera_key, width=gw, height=gh,
+            principal_point=(sx * cx + ox, sy * cy + oy),
+            pixeldist_to_angle_poly=tuple(float(v) for v in bw),
+            angle_to_pixeldist_poly=tuple(float(v) for v in fw),
+            max_angle=float(ftheta._max_ray_angle),
+            linear_cde=(c * sx / sy, d * sx / sy, e),
+            reference_poly="pixeldist_to_angle" if getattr(ftheta, "reference_poly", "bw") == "bw"
+            else "angle_to_pixeldist",
+        )
+
+    @staticmethod
+    def of_native(ftheta, camera_key: str, generated_size: tuple[int, int]) -> "GeneratedLens":
+        """A camera's own lens (``options.lenses``): its control is drawn at the lens' native
+        size, resized to cover 1280x720 and center-cropped (``cover_crop``), as
+        cosmos-framework prepares a training clip of that camera, then brought to the
+        generation size as in :meth:`of`."""
+        gh, gw = generated_size
+        scale = max(gh / WSM_SIZE[1], gw / WSM_SIZE[0])
+        cover_w, cover_h, left, top = cover_crop((ftheta.width, ftheta.height))
+        sx = cover_w / ftheta.width * scale
+        sy = cover_h / ftheta.height * scale
+        ox = -left * scale - (WSM_SIZE[0] * scale - gw) / 2 - 0.5  # continuous -> pixel-centre coordinates
+        oy = -top * scale - (WSM_SIZE[1] * scale - gh) / 2 - 0.5
         cx, cy = (float(v) for v in ftheta._center)
         c, d, e = (float(v) for v in np.asarray(ftheta.linear_cde).ravel())
         fw = np.asarray(ftheta._fw_poly.coef, np.float64) * sy

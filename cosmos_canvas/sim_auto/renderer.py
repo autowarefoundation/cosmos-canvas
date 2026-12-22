@@ -59,6 +59,24 @@ only (a ray-cast LiDAR gets no returns), with no horizon (``horizon_seconds``
 is the duration the captions state). ``compile_denoise: default`` compiles its
 denoiser; ``denoise_steps`` overrides the checkpoint's four denoising steps.
 
+A checkpoint fine-tuned on another vehicle's cameras, here with the FlashDreams engine::
+
+      options:
+        checkpoint: /path/to/finetune/hf
+        engine: flashdreams
+        resolution: "720"
+        cameras: [camera_front_wide_120fov]     # the view slot it was trained in
+        lenses:                                  # the vehicle's own lens per slot (a NVIDIA rig
+          camera_front_wide_120fov:              # file's camera properties)
+            {width: 1280, height: 704, cx: 640.0, cy: 352.0, polynomial: [0, 560, ...],
+             polynomial_type: angle_to_pixeldist, linear_cde: [1.0, 0, 0]}
+
+With ``lenses``, a camera's WSM control is drawn through its own lens at the
+lens' size and resized to cover 1280x720 and center-cropped, as cosmos-framework
+prepares a training clip of that camera; the CARLA camera standing for it is
+then that lens on the generated frame (``python -m cosmos_canvas.sim_auto.camera``
+does not know it: the lens is in the renderer's record, ``record_dir``).
+
 Traffic-light states are not drawn (carla_canvas does not send them): lights are
 "unknown" in the controls. Where they are drawn: CARLA's OpenDRIVE has a light
 as a signal at the foot of its pole, so roadgen's boxes stand on the ground.
@@ -93,8 +111,8 @@ from carla_canvas import CameraFrame, CameraView, Renderer, WorldInfo
 from carla_canvas.geometry import Transform, to_frame, vectors_to_frame
 from carla_canvas.renderer import LidarView, RayHits
 
-from .controls import (HYPERION_CAMERAS, Box, LidarControl, WsmCamera, camera_pose_cv,
-                       default_ftheta, lidar_control_frames)
+from .controls import (HYPERION_CAMERAS, Box, LidarControl, WsmCamera, camera_pose_cv, default_ftheta,
+                       ftheta_from_lens, lidar_control_frames)
 from .sensors import GENERATED_SIZE, NOMINAL_FOV, GeneratedLens
 from ..trajectory import Track, poses_at
 
@@ -180,7 +198,13 @@ class Cosmos3Renderer(Renderer):
         self.resolution = str(o.get("resolution", "480"))
         if self.resolution not in GENERATED_SIZE:
             raise ValueError(f"resolution {self.resolution!r}: one of {sorted(GENERATED_SIZE)}")
-        self.lenses = {key: GeneratedLens.of(default_ftheta(key), key, GENERATED_SIZE[self.resolution])
+        self.lens_specs = {str(key): dict(lens) for key, lens in (o.get("lenses") or {}).items()}
+        unknown = sorted(set(self.lens_specs) - set(self.cameras))
+        if unknown:
+            raise ValueError(f"lenses given for {unknown}, which are not among the cameras ({self.cameras})")
+        size = GENERATED_SIZE[self.resolution]
+        self.lenses = {key: GeneratedLens.of_native(ftheta_from_lens(self.lens_specs[key]), key, size)
+                       if key in self.lens_specs else GeneratedLens.of(default_ftheta(key), key, size)
                        for key in self.cameras}
         self.actor_patterns = list(o.get("actors", ["vehicle.*", "walker.pedestrian.*"]))
         self.reset_gap = float(o.get("reset_after_seconds", 1.0))
@@ -360,7 +384,7 @@ class Cosmos3Renderer(Renderer):
         if rollout is None:
             self._stream.reset()
             rollout = self._rollout = _Rollout(t0=t, last_time=t, ego_id=ego_id)
-            rollout.wsm = {key: WsmCamera(*self._rdshq, key) for key in self.cameras}
+            rollout.wsm = {key: WsmCamera(*self._rdshq, key, lens=self.lens_specs.get(key)) for key in self.cameras}
             if self._recorder is not None:
                 self._recorder.new_rollout({
                     "map": getattr(self, "_map_name", ""), "fps": 1.0 / FRAME_SECONDS,

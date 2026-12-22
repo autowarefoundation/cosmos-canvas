@@ -97,6 +97,46 @@ def default_ftheta(camera_key: str):
     return camera
 
 
+def ftheta_from_lens(lens: dict[str, Any]):
+    """A camera's own F-theta lens (``options.lenses``) at its native size, as cosmos_auto's model.
+
+    ``lens``: ``width``, ``height``, ``cx``, ``cy`` (pixels), ``polynomial`` (up to 6
+    coefficients), ``polynomial_type`` (``angle_to_pixeldist``, NVIDIA rig files'
+    ``angle-to-pixeldistance``, or ``pixeldist_to_angle``) and optionally ``linear_cde``
+    (``[c, d, e]``, default ``[1, 0, 0]``): the ``properties`` of a camera in a NVIDIA rig file.
+    """
+    from cosmos_auto.wm.camera.ftheta import FThetaCamera
+
+    kind = str(lens.get("polynomial_type", "pixeldist_to_angle")).replace("-", "_").replace("pixeldistance", "pixeldist")
+    if kind not in ("angle_to_pixeldist", "pixeldist_to_angle"):
+        raise ValueError(f"lens polynomial_type {lens.get('polynomial_type')!r}: angle_to_pixeldist or pixeldist_to_angle")
+    poly = [float(v) for v in lens["polynomial"]]
+    if not 1 <= len(poly) <= 6:
+        raise ValueError(f"lens polynomial has {len(poly)} coefficients; up to 6")
+    linear = [float(v) for v in lens.get("linear_cde", (1.0, 0.0, 0.0))]
+    intrinsics = np.array([float(lens["cx"]), float(lens["cy"]), int(lens["width"]), int(lens["height"]),
+                           *(poly + [0.0] * 6)[:6], 1.0 if kind == "pixeldist_to_angle" else 0.0, *linear], np.float64)
+    return FThetaCamera.from_numpy(intrinsics, device="cpu")
+
+
+def fit_to_wsm(frame: np.ndarray) -> np.ndarray:
+    """A control drawn at a lens' native size -> 1280x720: resized to cover it and center-cropped,
+    as cosmos-framework's ``resize_and_center_crop`` prepares a training clip (bilinear, antialiased)."""
+    import torch
+    import torch.nn.functional as F
+
+    from .sensors import cover_crop
+
+    height, width = frame.shape[:2]
+    if (width, height) == WSM_SIZE:
+        return frame
+    cover_w, cover_h, left, top = cover_crop((width, height))
+    pixels = torch.from_numpy(np.ascontiguousarray(frame[..., :3])).permute(2, 0, 1)[None].float()
+    covered = F.interpolate(pixels, size=(cover_h, cover_w), mode="bilinear", antialias=True, align_corners=False)
+    cropped = covered[0, :, top:top + WSM_SIZE[1], left:left + WSM_SIZE[0]]
+    return cropped.round().clamp(0, 255).to(torch.uint8).permute(1, 2, 0).numpy()
+
+
 def wsm_config(input_root: str | Path):
     """The CLI's effective configuration (conf/render.yaml, version v4)."""
     from hydra import compose, initialize_config_dir
@@ -112,11 +152,15 @@ def wsm_config(input_root: str | Path):
 class WsmCamera:
     """One camera's WSM v4 control frames, drawn one at a time (``_render_sample_hdmap_v4_impl``'s loop)."""
 
-    def __init__(self, input_root: str | Path, clip: str, camera_key: str, plane_window: int = 10) -> None:
+    def __init__(self, input_root: str | Path, clip: str, camera_key: str, plane_window: int = 10,
+                 lens: dict[str, Any] | None = None) -> None:
+        """``lens``: the camera's own F-theta lens (:func:`ftheta_from_lens`), drawn at its native
+        size and fitted to 1280x720 (:func:`fit_to_wsm`); default the cookbook's Hyperion lens."""
         self.input_root, self.clip = str(input_root), clip
         self.camera_key = camera_key
         self.cfg = wsm_config(input_root)
-        self.camera = default_ftheta(camera_key)
+        self.native = lens is not None
+        self.camera = ftheta_from_lens(lens) if self.native else default_ftheta(camera_key)
         self.plane_window = plane_window
         self._static: dict[str, Any] | None = None
         self._planes: deque[dict[str, np.ndarray]] = deque(maxlen=plane_window)
@@ -208,6 +252,8 @@ class WsmCamera:
             edge_color=[200, 200, 200], curve_subdivide=cfg.curve_subdivide)
         frame = cli.render_geometries(geometry, camera.height, camera.width, depth_max=200,
                                       depth_gradient=cfg.depth_gradient)
+        if self.native:
+            return fit_to_wsm(frame)
         if (frame.shape[1], frame.shape[0]) != WSM_SIZE:
             frame = cv2.resize(frame, WSM_SIZE, interpolation=cv2.INTER_LINEAR)
         return frame
