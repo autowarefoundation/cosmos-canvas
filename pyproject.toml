@@ -1,6 +1,6 @@
 [project]
 name = "cosmos-canvas"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cosmos world models (OmniDreams, Cosmos3-Nano-Sim-Auto) as carla_canvas renderers"
 requires-python = ">=3.11"
 # carla-canvas 0.4 serves a frame for sensors that another program ticks (protocol 3), which
