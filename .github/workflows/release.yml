@@ -252,6 +252,9 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: ${{ needs.resolve.outputs.index == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+          # A re-run after a partial upload (the wheel in, the sdist not) uploads
+          # what is missing instead of failing on the file already there.
+          skip-existing: true
 
   # Publishes the GitHub release once PyPI has the version: the auto-release
   # path drafted it in `release`; a hand-cut tag gets one here.
