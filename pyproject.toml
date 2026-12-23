@@ -9,6 +9,10 @@ dependencies = ["carla-canvas>=0.4", "numpy", "scipy", "opencv-python-headless"]
 license = "Apache-2.0"
 readme = "README.md"
 
+[project.urls]
+Homepage = "https://github.com/autowarefoundation/cosmos-canvas"
+Issues = "https://github.com/autowarefoundation/cosmos-canvas/issues"
+
 [project.optional-dependencies]
 # Both backends export the map's OpenDRIVE with roadgen; 0.46 leaves the lines of a
 # junction's connecting roads out of ClipGT and RDS-HQ, as an HD map has none there.
