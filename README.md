@@ -9,6 +9,8 @@ Cosmos world models as [carla_canvas](https://github.com/hakuturu583/carla_canva
 
 Each backend runs in the environment its model needs (its own `renderer.command`). Both export the map from the OpenDRIVE carla_canvas sends, with [roadgen](https://pypi.org/project/roadgen/), and extrapolate the ego's and the actors' poses over the chunk being generated (`cosmos_canvas/trajectory.py`).
 
+Install it from PyPI with `pip install 'cosmos-canvas[map]'`. Both backends need the `map` extra (roadgen); `omnidreams` adds Pillow for OmniDreams' first image, and `ros` the DDS reader of Sim-Auto's traffic-light states. The models run in environments of their own, as each backend's Install section shows. The examples and the scripts are in this repository, not in the package.
+
 The package was `cosmos3-canvas`: `renderer.backend: cosmos3_canvas:Cosmos3Renderer` still works.
 
 ## OmniDreams (`cosmos_canvas.omnidreams`)
@@ -32,7 +34,7 @@ sensors:
 
 FlashDreams' `omnidreams` configuration downloads NVIDIA's checkpoint from Hugging Face ([nvidia/omni-dreams-models](https://huggingface.co/nvidia/omni-dreams-models), NVIDIA Open Model License). Its camera is NVIDIA's `camera_front_wide_120fov`, an f-theta lens: `scripts/ftheta_camera.py` writes the `camera` file from the rig of one of NVIDIA's scenes ([nvidia/omni-dreams-scenes](https://huggingface.co/datasets/nvidia/omni-dreams-scenes)), at the generated size.
 
-A fine-tuned checkpoint takes its own configuration (`config`, its weights through `checkpoint` and `checkpoint_env`), frame rate (`fps`), camera and, if it was trained on another HD-map raster, that raster: `raster: package.module:Class` names a raster from outside this package (`cosmos_canvas/omnidreams/raster.py` says what it provides). See [examples/omnidreams.yaml](examples/omnidreams.yaml) for every option.
+A fine-tuned checkpoint takes its own configuration (`config`, its weights through `checkpoint` and `checkpoint_env`), frame rate (`fps`), camera and, if it was trained on another HD-map raster, that raster: `raster: package.module:Class` names a raster from outside this package (`cosmos_canvas/omnidreams/raster.py` says what it provides). See [examples/omnidreams.yaml](https://github.com/autowarefoundation/cosmos-canvas/blob/main/examples/omnidreams.yaml) for every option.
 
 ### How it works
 
@@ -53,7 +55,7 @@ The first chunk continues an image of the scene's start (`first_image`, the gene
 
 For NVIDIA's checkpoint, [Cosmos3-Nano-Transfer-Auto](https://huggingface.co/nvidia/Cosmos3-Nano-Transfer-Auto) makes the first image from the scene alone: text-to-video from a WSM v4 control and a caption, of which the first frame is kept (`cosmos_canvas/omnidreams/first_image.py`):
 
-1. Capture the control with the renderer `cosmos_canvas.omnidreams.first_image:WsmCapture`, in a scenario or through `scripts/replay_tracks.py` (see [examples/omnidreams_first_image.yaml](examples/omnidreams_first_image.yaml)). It draws the scene's first 93 frames (30 Hz) as `camera_front_wide_120fov`'s WSM v4 control, with the Sim-Auto backend's per-frame WSM renderer, from the OmniDreams camera's mount on the ego, and writes `wsm.mp4`, the caption, `request.jsonl` and `lens.json`. It runs where the Sim-Auto backend runs (the control renderers' `cosmos_auto`, a GPU for them).
+1. Capture the control with the renderer `cosmos_canvas.omnidreams.first_image:WsmCapture`, in a scenario or through `scripts/replay_tracks.py` (see [examples/omnidreams_first_image.yaml](https://github.com/autowarefoundation/cosmos-canvas/blob/main/examples/omnidreams_first_image.yaml)). It draws the scene's first 93 frames (30 Hz) as `camera_front_wide_120fov`'s WSM v4 control, with the Sim-Auto backend's per-frame WSM renderer, from the OmniDreams camera's mount on the ego, and writes `wsm.mp4`, the caption, `request.jsonl` and `lens.json`. It runs where the Sim-Auto backend runs (the control renderers' `cosmos_auto`, a GPU for them).
 2. Generate with cosmos-framework:
 
    ```bash
@@ -75,10 +77,10 @@ For NVIDIA's checkpoint, [Cosmos3-Nano-Transfer-Auto](https://huggingface.co/nvi
 The renderer needs:
 
 - FlashDreams with an OmniDreams configuration for the weights (its container image is the simplest environment); `raster: ludus` uses its ludus renderer;
-- `carla-canvas`, `roadgen` and Pillow on top. In FlashDreams' image, which has numpy, scipy, OpenCV and protobuf 7.35, a target directory on `PYTHONPATH` is enough:
+- `cosmos-canvas`, `carla-canvas`, `roadgen` and Pillow on top. In FlashDreams' image, which has numpy, scipy, OpenCV and protobuf 7.35, a target directory on `PYTHONPATH` is enough:
 
 ```bash
-uv pip install --target deps --python-version 3.12 --no-deps carla-canvas==0.4.0 roadgen==0.46.0 'grpcio>=1.84'
+uv pip install --target deps --python-version 3.12 --no-deps cosmos-canvas==0.3.0 carla-canvas==0.4.0 roadgen==0.46.0 'grpcio>=1.84'
 ```
 
 ### Check without CARLA
@@ -111,7 +113,7 @@ sensors:
   - sensor.camera.rgb
 ```
 
-See [examples/cosmos3.yaml](examples/cosmos3.yaml) for a complete file, with the renderer started from its own environment.
+See [examples/cosmos3.yaml](https://github.com/autowarefoundation/cosmos-canvas/blob/main/examples/cosmos3.yaml) for a complete file, with the renderer started from its own environment.
 
 ### How it works
 
@@ -143,7 +145,7 @@ The renderer needs:
 
 - a [cosmos-framework](https://github.com/NVIDIA/cosmos-framework) checkout and its environment;
 - the control renderers (`cosmos_auto`): `skills/cosmos3-inference-simulation-auto/scripts/wsm` of [NVIDIA/cosmos](https://github.com/NVIDIA/cosmos), the Sim-Auto skill's world-scenario-map renderer;
-- `carla-canvas` and `roadgen`. For the renderer's ROS 2 output without a ROS installation (`ros.backend: cyclonedds`), `carla-canvas[ros]`.
+- `cosmos-canvas`, `carla-canvas` and `roadgen`. For the renderer's ROS 2 output without a ROS installation (`ros.backend: cyclonedds`), `carla-canvas[ros]`.
 
 On GPUs FlashAttention-4 has no kernels for (sm120: RTX PRO 6000, RTX 50 series), the model needs [NVIDIA/cosmos-framework#302](https://github.com/NVIDIA/cosmos-framework/pull/302). Until it is merged, use the branch `fix/sm120-gapped-replay` of [hakuturu583/cosmos-framework](https://github.com/hakuturu583/cosmos-framework/tree/fix/sm120-gapped-replay).
 
@@ -155,8 +157,8 @@ git -C cosmos sparse-checkout set skills/cosmos3-inference-simulation-auto/scrip
 uv venv -p cosmos-framework/.venv/bin/python canvas-venv
 SP=canvas-venv/lib/python3.13/site-packages
 echo "import site; site.addsitedir('$PWD/cosmos-framework/.venv/lib/python3.13/site-packages')" > $SP/zz_cosmos_framework.pth
-printf '%s\n' $PWD/cosmos/skills/cosmos3-inference-simulation-auto/scripts/wsm $PWD/cosmos-canvas > $SP/cosmos_canvas_src.pth
-uv pip install -p canvas-venv/bin/python carla-canvas==0.4.0 roadgen==0.46.0 'moderngl>=5.10' 'python-pycg>=0.7' mpire minio 'shapely>=2.1'
+echo $PWD/cosmos/skills/cosmos3-inference-simulation-auto/scripts/wsm > $SP/cosmos_auto_src.pth
+uv pip install -p canvas-venv/bin/python cosmos-canvas==0.3.0 carla-canvas==0.4.0 roadgen==0.46.0 'moderngl>=5.10' 'python-pycg>=0.7' mpire minio 'shapely>=2.1'
 uv pip install -p canvas-venv/bin/python --no-deps 'wandb>=0.31'
 # then remove from canvas-venv every package the framework's venv already has, except grpcio and protobuf
 ```
@@ -206,8 +208,8 @@ cd flashdreams && uv sync --frozen --inexact --python 3.12 \
 uv venv -p flashdreams/.venv/bin/python fd-canvas-venv
 SP=fd-canvas-venv/lib/python3.12/site-packages
 echo "import site; site.addsitedir('$PWD/flashdreams/.venv/lib/python3.12/site-packages')" > $SP/zz_flashdreams.pth
-printf '%s\n' $PWD/cosmos/skills/cosmos3-inference-simulation-auto/scripts/wsm $PWD/cosmos-canvas > $SP/cosmos_canvas_src.pth
-uv pip install -p fd-canvas-venv/bin/python carla-canvas==0.4.0 roadgen==0.46.0 'moderngl>=5.10' 'python-pycg>=0.7' \
+echo $PWD/cosmos/skills/cosmos3-inference-simulation-auto/scripts/wsm > $SP/cosmos_auto_src.pth
+uv pip install -p fd-canvas-venv/bin/python cosmos-canvas==0.3.0 carla-canvas==0.4.0 roadgen==0.46.0 'moderngl>=5.10' 'python-pycg>=0.7' \
   mpire minio 'shapely>=2.1' hydra-core omegaconf termcolor webdataset trimesh imageio matplotlib pyquaternion ray
 ```
 
